@@ -1,6 +1,8 @@
-import { CryptoAsset, ModalType, Transaction } from '@/types';
+import { CryptoAsset, Transaction } from '@/types';
 import React, { useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+
+type ModalType = 'setup' | 'transaction' | 'crypto' | null;
 
 interface Props {
   activeModal: ModalType;
@@ -80,6 +82,7 @@ export const AppModals: React.FC<Props> = ({
                   type: transType,
                   category: transType === 'inflow' ? 'Pemasukan' : transType === 'outflow' ? 'Pengeluaran' : 'Transfer',
                   date: 'Hari ini',
+                  dateKey: new Date().toISOString().split('T')[0],
                 });
                 setTransTitle(''); setTransAmount(''); onClose();
               }}>

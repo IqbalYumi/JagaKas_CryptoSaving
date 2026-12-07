@@ -13,7 +13,7 @@ function RootLayoutNav() {
     // Tunggu proses pengecekan token di SecureStore selesai
     if (isLoading) return;
 
-    const inLoginScreen = segments[0] as string === 'login';
+    const inLoginScreen = (segments[0] as string) === 'login';
 
     if (!session && !inLoginScreen) {
       // Belum login -> blokir akses dan arahkan ke halaman login
@@ -49,6 +49,11 @@ function RootLayoutNav() {
         name="add-transaction"
         options={{ presentation: 'modal', animation: 'slide_from_bottom' }}
       />
+      <Stack.Screen
+        name="receipt-camera"
+        options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }}
+      />
+
       {/* Rute Settings */}
       <Stack.Screen
         name="settings"
