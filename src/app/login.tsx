@@ -52,7 +52,7 @@ export default function LoginScreen() {
       setIsSubmitting(false);
     }
   };
-
+  
   return (
     <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView

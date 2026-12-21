@@ -5,7 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { CameraType, CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Location from 'expo-location';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -20,6 +20,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { sendInstantLocalNotification } from '../services/notificationService';
 
 const OUTFLOW_CATEGORIES = [
   { id: 'Kuliner', label: 'Kuliner', icon: 'fast-food-outline' as const },
@@ -63,7 +64,9 @@ const buildIsoFromDateKey = (dateKey: string): string | null => {
 
 export default function AddTransactionScreen() {
   const router = useRouter();
-  const { addTransaction, isDarkMode } = useFinance();
+  const params = useLocalSearchParams<{ presetType?: string; presetAsset?: string }>();
+  const { addTransaction, isDarkMode, notificationsEnabled, todayOutflow, dailyLimit } =
+    useFinance();
 
   const todayKey = getDateOffsetKey(0);
   const yesterdayKey = getDateOffsetKey(-1);
@@ -102,6 +105,17 @@ export default function AddTransactionScreen() {
   // State Device Access 3: expo-location (Tag Lokasi GPS Transaksi)
   const [taggedLocation, setTaggedLocation] = useState<Location.LocationObject | null>(null);
   const [loadingLocation, setLoadingLocation] = useState(false);
+
+  // Terapkan parameter otomatis saat layar dibuka dari tap notifikasi
+  useEffect(() => {
+    if (params.presetAsset === 'cash' || params.presetAsset === 'crypto') {
+      setAssetType(params.presetAsset);
+    }
+    if (params.presetType === 'inflow' || params.presetType === 'outflow') {
+      setType(params.presetType);
+      setCategory(params.presetType === 'inflow' ? 'Gaji' : 'Kuliner');
+    }
+  }, [params.presetAsset, params.presetType]);
 
   useEffect(() => {
     if (assetType === 'crypto') {
@@ -307,6 +321,25 @@ export default function AddTransactionScreen() {
             }
           : undefined,
       });
+
+      // Peringatan notifikasi lokal otomatis saat pengeluaran kas hari ini melewati limit
+      if (
+        notificationsEnabled &&
+        assetType === 'cash' &&
+        type === 'outflow' &&
+        transactionDate.trim() === todayKey &&
+        todayOutflow + numericAmount > dailyLimit
+      ) {
+        try {
+          await sendInstantLocalNotification(
+            'Peringatan Limit Harian',
+            `Pengeluaran hari ini melewati batas ${formatRupiah(dailyLimit)} (total: ${formatRupiah(todayOutflow + numericAmount)}).`,
+            { route: '/settings' }
+          );
+        } catch (notifError) {
+          console.warn('Gagal mengirim notifikasi limit harian:', notifError);
+        }
+      }
 
       handleGoBack();
     } finally {
@@ -541,7 +574,6 @@ export default function AddTransactionScreen() {
           </Text>
 
           <View style={styles.deviceActionRow}>
-            {/* Tombol 1: Kamera Struk */}
             <Pressable
               style={[styles.deviceBtn, isDarkMode && { backgroundColor: '#1e293b', borderColor: '#334155' }]}
               onPress={handleOpenCamera}
@@ -550,7 +582,6 @@ export default function AddTransactionScreen() {
               <Text style={[styles.deviceBtnText, isDarkMode && { color: '#e2e8f0' }]}>Foto Struk</Text>
             </Pressable>
 
-            {/* Tombol 2: Document Picker */}
             <Pressable
               style={[styles.deviceBtn, isDarkMode && { backgroundColor: '#1e293b', borderColor: '#334155' }]}
               onPress={handlePickDocument}
@@ -559,7 +590,6 @@ export default function AddTransactionScreen() {
               <Text style={[styles.deviceBtnText, isDarkMode && { color: '#e2e8f0' }]}>Dokumen</Text>
             </Pressable>
 
-            {/* Tombol 3: GPS Location */}
             <Pressable
               style={[styles.deviceBtn, isDarkMode && { backgroundColor: '#1e293b', borderColor: '#334155' }]}
               onPress={handleTagLocation}
@@ -574,7 +604,6 @@ export default function AddTransactionScreen() {
             </Pressable>
           </View>
 
-          {/* Preview Hasil Foto Struk */}
           {receiptPhotoUri && (
             <View style={[styles.attachmentCard, isDarkMode && { backgroundColor: '#1e293b', borderColor: '#334155' }]}>
               <Image source={{ uri: receiptPhotoUri }} style={styles.receiptThumb} />
@@ -590,7 +619,6 @@ export default function AddTransactionScreen() {
             </View>
           )}
 
-          {/* Preview Hasil Document Picker */}
           {attachedDoc && (
             <View style={[styles.attachmentCard, isDarkMode && { backgroundColor: '#1e293b', borderColor: '#334155' }]}>
               <View style={styles.docIconBox}>
@@ -611,7 +639,6 @@ export default function AddTransactionScreen() {
             </View>
           )}
 
-          {/* Preview Hasil Koordinat GPS */}
           {taggedLocation && (
             <View style={[styles.attachmentCard, isDarkMode && { backgroundColor: '#1e293b', borderColor: '#334155' }]}>
               <View style={[styles.docIconBox, { backgroundColor: '#dcfce7' }]}>

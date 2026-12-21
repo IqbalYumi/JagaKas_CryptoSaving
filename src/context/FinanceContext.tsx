@@ -2,7 +2,7 @@ import { useAuth } from '@/context/AuthContext';
 import { supabase } from '@/lib/supabase';
 import { fetchCryptoPricesAsync, processTransactionWithThen } from '@/services/apiService';
 import { CryptoAsset, Transaction } from '@/types';
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 
 export type HistoryFilterType = 'all' | 'today' | '7days' | 'month' | 'custom';
@@ -13,7 +13,28 @@ interface QueryOptions {
   customDate?: string;
 }
 
-interface AddTransactionParams {
+export interface DocumentAttachmentMeta {
+  name: string;
+  uri: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface LocationCoordsMeta {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+}
+
+export interface TransactionDeviceMetadata {
+  receiptPhotoUri?: string;
+  documentAttachment?: DocumentAttachmentMeta;
+  locationCoords?: LocationCoordsMeta;
+}
+
+export type TransactionWithDeviceAccess = Transaction & TransactionDeviceMetadata;
+
+export interface AddTransactionParams extends TransactionDeviceMetadata {
   title: string;
   amount: number;
   type: 'inflow' | 'outflow';
@@ -29,7 +50,7 @@ interface FinanceContextType {
   dailyLimit: number;
   todayOutflow: number;
   totalTransactionCount: number;
-  transactions: Transaction[];
+  transactions: TransactionWithDeviceAccess[];
   cryptoAssets: CryptoAsset[];
   isDarkMode: boolean;
   notificationsEnabled: boolean;
@@ -100,12 +121,15 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [hasMoreTransactions, setHasMoreTransactions] = useState<boolean>(true);
 
   const [cryptoAssets, setCryptoAssets] = useState<CryptoAsset[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [transactions, setTransactions] = useState<TransactionWithDeviceAccess[]>([]);
   const [activeQuery, setActiveQuery] = useState<QueryOptions>({
     filter: 'all',
     keyword: '',
     customDate: '',
   });
+
+  // Menyimpan metadata lampiran Device Access (foto struk, dokumen, koordinat GPS) per ID transaksi
+  const deviceMetadataRef = useRef<Record<string, TransactionDeviceMetadata>>({});
 
   const refreshServerSummary = useCallback(async () => {
     if (!user) return;
@@ -173,15 +197,21 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const { data, error } = await query;
 
       if (!error && data) {
-        const mapped: Transaction[] = data.map((item) => ({
-          id: item.id,
-          title: item.title,
-          amount: Number(item.amount),
-          type: item.type as 'inflow' | 'outflow',
-          category: item.category,
-          date: formatTanggalSekarang(item.created_at),
-          dateKey: toLocalDateKey(item.created_at),
-        }));
+        const mapped: TransactionWithDeviceAccess[] = data.map((item) => {
+          const localMeta = deviceMetadataRef.current[item.id];
+          return {
+            id: item.id,
+            title: item.title,
+            amount: Number(item.amount),
+            type: item.type as 'inflow' | 'outflow',
+            category: item.category,
+            date: formatTanggalSekarang(item.created_at),
+            dateKey: toLocalDateKey(item.created_at),
+            receiptPhotoUri: item.receipt_photo_uri ?? localMeta?.receiptPhotoUri,
+            documentAttachment: item.document_attachment ?? localMeta?.documentAttachment,
+            locationCoords: item.location_coords ?? localMeta?.locationCoords,
+          };
+        });
 
         setHasMoreTransactions(mapped.length === PAGE_SIZE);
         setTransactions((prev) => (append ? [...prev, ...mapped] : mapped));
@@ -194,6 +224,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (user) {
       loadInitialUserData();
     } else {
+      deviceMetadataRef.current = {};
       setTransactions([]);
       setCryptoAssets([]);
       setInitialBalance(0);
@@ -313,19 +344,35 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const isCryptoTx = newTxData.assetType === 'crypto' && newTxData.cryptoSymbol;
       const finalCategory = isCryptoTx ? `Crypto (${newTxData.cryptoSymbol})` : newTxData.category;
 
-      const { error: insertError } = await supabase.from('transactions').insert({
-        user_id: user.id,
-        title: newTxData.title,
-        amount: Number(newTxData.amount),
-        type: newTxData.type,
-        category: finalCategory,
-        asset_type: newTxData.assetType || 'cash',
-        crypto_symbol: newTxData.cryptoSymbol || null,
-        crypto_amount: newTxData.cryptoAmount || null,
-        created_at: targetTimestamp,
-      });
+      const { data: insertedRow, error: insertError } = await supabase
+        .from('transactions')
+        .insert({
+          user_id: user.id,
+          title: newTxData.title,
+          amount: Number(newTxData.amount),
+          type: newTxData.type,
+          category: finalCategory,
+          asset_type: newTxData.assetType || 'cash',
+          crypto_symbol: newTxData.cryptoSymbol || null,
+          crypto_amount: newTxData.cryptoAmount || null,
+          created_at: targetTimestamp,
+        })
+        .select('id')
+        .single();
 
       if (insertError) throw insertError;
+
+      // Simpan lampiran Device Access (foto struk, dokumen, GPS) terikat ke ID transaksi
+      if (
+        insertedRow?.id &&
+        (newTxData.receiptPhotoUri || newTxData.documentAttachment || newTxData.locationCoords)
+      ) {
+        deviceMetadataRef.current[insertedRow.id] = {
+          receiptPhotoUri: newTxData.receiptPhotoUri,
+          documentAttachment: newTxData.documentAttachment,
+          locationCoords: newTxData.locationCoords,
+        };
+      }
 
       await Promise.all([
         refreshServerSummary(),
@@ -431,6 +478,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updated_at: new Date().toISOString(),
       });
 
+      deviceMetadataRef.current = {};
       setTransactions([]);
       setCryptoAssets([]);
       setInitialBalance(0);
