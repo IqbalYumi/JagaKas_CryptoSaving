@@ -55,6 +55,17 @@ export async function registerForPushNotificationsAsync(): Promise<{
     };
   }
 
+  // Expo Go cannot issue remote push tokens on Android from SDK 53 onward.
+  // Local notifications remain available there, so avoid an unsupported token request.
+  if (Constants.executionEnvironment === 'storeClient' && Platform.OS === 'android') {
+    const { status } = await Notifications.getPermissionsAsync();
+    return {
+      token: null,
+      status,
+      error: 'Push notification tidak tersedia di Expo Go Android. Gunakan development build; notifikasi lokal tetap bisa diuji.',
+    };
+  }
+
   await setupAndroidNotificationChannel();
 
   const { status: existingStatus } = await Notifications.getPermissionsAsync();
